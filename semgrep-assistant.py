@@ -10,28 +10,37 @@ PR_NUMBER = os.getenv("PR_NUMBER")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
 def get_suggested_fix(check_id, message, file_path, code_content, line_no):
-    """Analyzes the semgrep vulnerability and provides a fix using Gemini."""
+    """Analyzes the semgrep vulnerability and provides a clear, rephrased explanation using Gemini."""
     if not GEMINI_API_KEY:
         return "GEMINI_API_KEY not set. Cannot get AI suggestion."
 
     client = genai.Client(api_key=GEMINI_API_KEY)
     
     prompt = f"""
-    You are a security expert. Analyze the following Semgrep vulnerability and provide a concise fix.
+    You are 'Antigravity Security Bot', an elite security researcher. 
+    Analyze the following finding from a Semgrep scan and rephrase it into a helpful, professional GitHub PR comment.
     
-    Vulnerability ID: {check_id}
-    File Path: {file_path}
-    Line Number: {line_no}
-    Semgrep Message: {message}
+    DETECTION DETAILS:
+    - Rule ID: {check_id}
+    - Severity: {message.split('.')[0] if '.' in message else 'High'}
+    - Location: {file_path} (Line {line_no})
+    - Original Tool Message: {message}
     
-    Code Context:
+    CODE CONTEXT:
     ```
     {code_content}
     ```
     
-    Please provide:
-    1. A brief explanation of why this is a security risk.
-    2. A code snippet showing the suggested fix.
+    YOUR TASK:
+    1. Rephrase the finding to be more human-readable and educational.
+    2. Explicitly state WHY this is a security risk (Impact).
+    3. Provide a 'Suggested Fix' code block.
+    4. Keep the tone professional, encouraging, and concise. Use Markdown for formatting.
+    
+    FORMATTING RULES:
+    - Use '### 🔴 Security Finding: [Concise Name]' as header.
+    - Use '#### 🛡️ Suggested Fix' for the solution.
+    - Do not include meta-talk like 'Here is your rephrased comment'.
     """
     
     try:
@@ -39,9 +48,9 @@ def get_suggested_fix(check_id, message, file_path, code_content, line_no):
             model="gemini-2.0-flash",
             contents=prompt,
         )
-        return response.text
+        return response.text.strip()
     except Exception as e:
-        return f"Error calling Gemini API: {e}"
+        return f"⚠️ **Security Bot Error:** Failed to generate analysis for `{check_id}`. Error: {e}"
 
 
 def post_pr_comment(body):
@@ -49,9 +58,13 @@ def post_pr_comment(body):
     owner = "mit1208"
     repo = "ai-cybersecurity-module-7"
 
+    if not PR_NUMBER:
+        print("\n[LOCAL PREVIEW] Comment would be posted to PR:")
+        print(body)
+        return
+
     url = f"https://api.github.com/repos/{owner}/{repo}/issues/{PR_NUMBER}/comments"
     
-    print(f"Posting comment to: {url}")
     headers = {
         "Authorization": f"token {GITHUB_TOKEN}",
         "Accept": "application/vnd.github+json",
@@ -60,11 +73,9 @@ def post_pr_comment(body):
     try:
         r = requests.post(url, headers=headers, json=data)
         r.raise_for_status()
-        print(f"Successfully posted comment: {r.status_code}")
+        print(f"Successfully posted comment to PR #{PR_NUMBER}")
     except Exception as e:
         print(f"Error posting comment: {e}")
-        if r:
-            print(r.text)
 
 
 def process_semgrep_json(json_file):
@@ -78,47 +89,49 @@ def process_semgrep_json(json_file):
     results = data.get("results", [])
 
     if not results:
-        print("No findings found in Semgrep JSON.")
+        summary = "✅ **Security Bot Update**: Semgrep scan completed with **0 findings**. Great job!"
+        print(summary)
+        if PR_NUMBER:
+            post_pr_comment(summary)
         return
 
-    print(f"Found {len(results)} issues. Processing with AI...\n")
+    print(f"Found {len(results)} issues. Rephrasing with Gemini AI bot...\n")
 
+    findings_summary = []
+    
     for idx, result in enumerate(results):
         check_id = result.get("check_id")
         path = result.get("path")
         line = result.get("start", {}).get("line")
         message = result.get("extra", {}).get("message")
 
-        print(f"--- Processing Issue {idx + 1}: {check_id} ---")
-        print(f"Location: {path} at line {line}")
+        print(f"--- Rephrasing Issue {idx + 1}: {check_id} ---")
 
         try:
+            # Only read a window around the line to save tokens/context if needed, 
+            # but for this module, full file is fine.
             with open(path, "r") as source_file:
                 code_content = source_file.read()
         except Exception as e:
-            print(f"Could not read source file {path}: {e}")
-            continue
+            code_content = "[Could not read source code]"
 
-        fix_suggestion = get_suggested_fix(check_id, message, path, code_content, line)
-        reference = (
-            f"### Semgrep Reference\nPath:{path} \nLine: {line} \nMessage:{message}"
-        )
-        comment = f"{reference}\n\n{fix_suggestion}"
-        print("\nAI Suggested Fix:")
-        print(fix_suggestion)
-        print("-" * 50)
-        if PR_NUMBER:
-            post_pr_comment(comment)
-        else:
-            print("\nComment body (no PR_NUMBER set):")
-            print(comment)
+        ai_analysis = get_suggested_fix(check_id, message, path, code_content, line)
+        
+        # Format the final comment for this specific finding
+        full_comment = f"{ai_analysis}\n\n---\n*Reported by [Antigravity Security Bot](https://github.com/apps/antigravity-security)*"
+        
+        findings_summary.append(f"- **{check_id}** at `{path}:{line}`")
+        
+        post_pr_comment(full_comment)
+
+    # Post a final summary if there were multiple findings
+    if len(results) > 0 and PR_NUMBER:
+        summary_body = f"🚀 **Security Bot Summary**: I've analyzed **{len(results)}** potential security issues in this PR. Please review my suggestions above."
+        post_pr_comment(summary_body)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(
-        description="Analyze Semgrep JSON"
-    )
-    parser.add_argument("json_file", help="Path to the Semgrep JSON output file")
-
+    parser = argparse.ArgumentParser(description="Antigravity Security Bot - Semgrep Analysis")
+    parser.add_argument("json_file", help="Path to Semgrep JSON")
     args = parser.parse_args()
     process_semgrep_json(args.json_file)
