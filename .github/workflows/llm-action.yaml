@@ -1,8 +1,11 @@
 name: Senmgrep Check
 on:
+  push:
+    branches:
+      - test
   pull_request:
-      branches:
-        - main
+    branches:
+      - main
   # Workflow dispath allows the action to be run manually
   workflow_dispatch:
 permissions:
