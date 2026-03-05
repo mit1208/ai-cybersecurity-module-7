@@ -16,6 +16,7 @@ permissions:
 jobs:
   check_and_comment:
     runs-on: ubuntu-latest
+    environment: GEMINI_API_KEY
     steps:
       # https://github.com/actions/checkout
       - name: Checkout Code
