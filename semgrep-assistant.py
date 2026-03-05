@@ -1,30 +1,53 @@
 import argparse
 import json
 import os
-import sys
-
 import requests
+from google import genai
 
 # Configuration
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
 PR_NUMBER = os.getenv("PR_NUMBER")
-
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
 def get_suggested_fix(check_id, message, file_path, code_content, line_no):
-    # TODO 
-    # Complete a prompt that analyzes the semgrep vunerability and provides a fix
-    # Send it to the model and return the response to be added as a PR comment
-    # You don't have to use all of the provided parameters
+    """Analyzes the semgrep vulnerability and provides a fix using Gemini."""
+    if not GEMINI_API_KEY:
+        return "GEMINI_API_KEY not set. Cannot get AI suggestion."
+
+    client = genai.Client(api_key=GEMINI_API_KEY)
+    
     prompt = f"""
+    You are a security expert. Analyze the following Semgrep vulnerability and provide a concise fix.
+    
+    Vulnerability ID: {check_id}
+    File Path: {file_path}
+    Line Number: {line_no}
+    Semgrep Message: {message}
+    
+    Code Context:
+    ```
+    {code_content}
+    ```
+    
+    Please provide:
+    1. A brief explanation of why this is a security risk.
+    2. A code snippet showing the suggested fix.
     """
+    
+    try:
+        response = client.models.generate_content(
+            model="gemini-2.0-flash",
+            contents=prompt,
+        )
+        return response.text
+    except Exception as e:
+        return f"Error calling Gemini API: {e}"
 
 
 def post_pr_comment(body):
     """Posts a comment to the GitHub PR."""
-    # https://docs.github.com/en/rest/issues/comments?apiVersion=2022-11-28
-    # Update the owner and repo value to yours
-    owner = ""
-    repo = ""
+    owner = "mit1208"
+    repo = "ai-cybersecurity-module-7"
 
     url = f"https://api.github.com/repos/{owner}/{repo}/issues/{PR_NUMBER}/comments"
     
@@ -34,8 +57,14 @@ def post_pr_comment(body):
         "Accept": "application/vnd.github+json",
     }
     data = {"body": body}
-    r = requests.post(url, headers=headers, json=data)
-    print(r.text)
+    try:
+        r = requests.post(url, headers=headers, json=data)
+        r.raise_for_status()
+        print(f"Successfully posted comment: {r.status_code}")
+    except Exception as e:
+        print(f"Error posting comment: {e}")
+        if r:
+            print(r.text)
 
 
 def process_semgrep_json(json_file):
